@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -1326,7 +1326,7 @@
 
     <footer>
       <p>© 2026 Serene's Editing Commission • Pink Pokédex Portfolio • MOP: GCash</p>
-    </footer>
+    <a href="admin.html" class="poke-btn poke-btn-secondary" style="margin-top:16px;font-size:12px;padding:6px 16px;">Admin Login</a></footer>
   </div>
 
   <!-- Fullscreen Lightbox -->
@@ -1334,6 +1334,8 @@
     <img id="modalImg" src="" alt="Sample Preview" />
   </div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
   <script>
     // =========================================================================
     // POKÉMON AUDIO & ARCADE SOUND SYNTHESIZER
@@ -1902,16 +1904,17 @@
       }
 
       validItems.forEach((item, idx) => {
-        const encodedSrc = encodeURI(item.image);
+        const encodedSrc = new URL(item.image, location.href).href;
+        const safe = value => String(value).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 
         const card = document.createElement("div");
         card.className = "arcade-card-item pos-hidden";
         card.dataset.idx = idx;
         card.innerHTML = `
-          <img src="${encodedSrc}" alt="${item.title}" loading="lazy" />
+          <img src="${safe(encodedSrc)}" alt="${safe(item.title)}" loading="lazy" />
           <div class="arcade-card-footer">
-            <strong>${item.title}</strong>
-            <span>${item.category}</span>
+            <strong>${safe(item.title)}</strong>
+            <span>${safe(item.categoryLabel || item.category)}</span>
           </div>
         `;
 
@@ -1931,7 +1934,7 @@
         const thumb = document.createElement("div");
         thumb.className = "thumb-dot";
         thumb.dataset.idx = idx;
-        thumb.innerHTML = `<img src="${encodedSrc}" alt="${item.title}" loading="lazy" />`;
+        thumb.innerHTML = `<img src="${safe(encodedSrc)}" alt="${safe(item.title)}" loading="lazy" />`;
         thumb.onmouseenter = () => playHoverSound();
         thumb.onclick = () => {
           playClickSound();
@@ -1982,14 +1985,14 @@
       updateDeckPositions();
     }
 
+    function renderCategories() {
+    categoryGrid.replaceChildren();
     CLIENT_PORTFOLIO.categories.forEach(cat => {
       const btn = document.createElement("button");
       btn.className = "cat-pill";
       btn.dataset.id = cat.id;
-      btn.innerHTML = `
-        <span class="cat-num">${cat.code}</span>
-        <span>${cat.label}</span>
-      `;
+      const num = document.createElement("span"); num.className = "cat-num"; num.textContent = cat.code;
+      const label = document.createElement("span"); label.textContent = cat.label; btn.append(num,label);
       btn.onmouseenter = () => playHoverSound();
       btn.onclick = () => {
         playClickSound();
@@ -1998,7 +2001,46 @@
       categoryGrid.appendChild(btn);
     });
 
-    selectCategory(CLIENT_PORTFOLIO.categories[0]);
+    if (CLIENT_PORTFOLIO.categories.length) selectCategory(CLIENT_PORTFOLIO.categories[0]);
+    else { validItems = []; deckCatTitle.textContent = "No categories yet"; buildDeckDOM(); }
+
+    }
+    async function loadPublicContent() {
+      const grid = document.querySelector('.rates-grid');
+      try {
+        const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+        const results = await Promise.all(['categories','portfolio_images','pricelist'].map(table => db.from(table).select('*').eq('is_visible',true).order('sort_order').order('id')));
+        for (const result of results) if (result.error) throw result.error;
+        const [cats,images,prices] = results.map(r=>r.data);
+        const names = new Map(cats.map(c=>[c.id,c.name]));
+        const originalGallery = new Set(CLIENT_PORTFOLIO.categories.map(c=>c.label));
+        const priceOnly = new Set(['8a5a61f0-afc7-53c4-966e-bf97b46b5e25','9637184f-9c37-5634-8278-24e52c479f12','90dfd320-f602-56c6-9110-c1d067c1f8cb']);
+        CLIENT_PORTFOLIO.categories = cats.filter(c=>!priceOnly.has(c.id)||images.some(i=>i.category_id===c.id)).map((c,i)=>({id:c.id,label:c.name,code:'No. '+String(i+1).padStart(3,'0')}));
+        CLIENT_PORTFOLIO.gallery = images.filter(i=>names.has(i.category_id)).map(i=>({title:i.title,category:i.category_id,categoryLabel:names.get(i.category_id),image:i.image_url}));
+        const originalOrder = [...grid.querySelectorAll('h3')].map(h=>h.textContent.trim());
+        const heading = name=>name==='Template'?'SONG COVER TEMPLATE (depends on style)':name.toUpperCase();
+        const cards = document.createDocumentFragment();
+        const priced = cats.filter(c=>prices.some(p=>p.category_id===c.id));
+        for(const c of priced){
+          const card=document.createElement('div'); card.className='rate-card';
+          const header=document.createElement('div'); header.className='rate-card-header';
+          const h=document.createElement('h3'); h.textContent=heading(c.name); header.append(h);
+          const ul=document.createElement('ul'); ul.className='rate-list';
+          for(const p of prices.filter(p=>p.category_id===c.id)){
+            const li=document.createElement('li'), name=document.createElement('span'), price=document.createElement('span');
+            name.textContent=p.service_name; price.className='rate-price'; price.textContent=p.price; li.append(name,price); ul.append(li);
+          }
+          card.append(header,ul); cards.append(card);
+        }
+        grid.replaceChildren(cards); renderCategories();
+      } catch(error) {
+        console.error('Content load failed',error);
+        categoryGrid.textContent='Unable to load categories. Please refresh.';
+        deckViewport.textContent='Unable to load sample cards.';
+        thumbStrip.replaceChildren(); deckCounter.textContent=''; grid.textContent='Unable to load prices. Please refresh.';
+      }
+    }
+    loadPublicContent();
 
     // Cover dynamically created interactive elements without double-playing existing inline sounds.
     document.addEventListener('pointerover', function(e) {
@@ -2015,3 +2057,4 @@
   </script>
 </body>
 </html>
+
